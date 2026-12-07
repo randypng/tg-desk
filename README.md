@@ -2,6 +2,8 @@
 
 A small command-line tool (and optional MCP server) for driving a **regular Telegram user account** from scripts and agents, without a browser. It uses Telegram's official user API (MTProto) through [Telethon](https://github.com/LonamiWebs/Telethon).
 
+tg-desk was originally built for Grok Bots, so AI agents can work Telegram through a real user account, and it works just as well from a terminal.
+
 Bots cannot join groups on their own, answer join captchas or message people first. A user account can, which is why this exists. Because user accounts are what Telegram's anti-spam system watches most closely, **pacing is built in**: a minimum gap between sends, a daily cap, FloodWait handling and a send log. See [Pacing and anti-spam](#pacing-and-telegrams-anti-spam-limits).
 
 - One CLI: `tg-desk` (alias `tg`), with an `--account <name>` flag on every command.
