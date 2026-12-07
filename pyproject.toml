@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tg-desk"
+version = "0.1.0"
+description = "A small, safety-minded Telegram user-account CLI (Telethon/MTProto) with built-in send pacing."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["telethon>=1.36", "python-socks[asyncio]>=2.4"]
+keywords = ["telegram", "telethon", "mtproto", "cli"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Environment :: Console",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2,<2"]
+test = ["pytest"]
+
+[project.scripts]
+tg-desk = "tg_desk.cli:main"
+tg = "tg_desk.cli:main"
+tg-desk-mcp = "tg_desk.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/randypng/tg-desk"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

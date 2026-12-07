@@ -1,0 +1,23 @@
+# secrets and runtime state - never commit
+*.env
+.env*
+*.session
+*.session-journal
+*.pending.json
+sessions/
+telegram-sessions/
+logs/
+*-sends.csv
+*-cooldown.json
+*.lock
+# python
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+# Build outputs and tool caches are rebuilt on demand and not kept in git.
+.pytest_cache/
+.cache/
+dist/
+build/
