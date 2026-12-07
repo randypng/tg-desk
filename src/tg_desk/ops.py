@@ -275,3 +275,46 @@ async def leave(client, pacer, chat: str) -> dict:
         raise OpError(f"could not leave: {type(e).__name__}: {e}")
     pacer.record("leave", chat, None, "ok")
     return {"left": describe_entity(entity)}
+
+
+async def add_contact(client, user: str, first: Optional[str] = None, last: Optional[str] = None,
+                      dry_run: bool = False) -> dict:
+    """Add a user as a contact by @username (or other user ref).
+
+    Sends no phone number (``phone=""``, ``add_phone_privacy_exception=False``) and never
+    returns one. This is not a message, so it must not go through send pacing.
+    """
+    entity = await resolve_chat(client, user)
+    if not isinstance(entity, types.User):
+        raise OpError("that is not a user account; only people can be added as contacts")
+    if entity.bot:
+        raise OpError("that is a bot, not a person; bots cannot be added as contacts")
+    me = await client.get_me()
+    if entity.id == me.id or bool(getattr(entity, "is_self", False)):
+        raise OpError("you cannot add this account to its own contacts")
+    first_name = entity.first_name or "" if first is None else first
+    last_name = entity.last_name or "" if last is None else last
+    info = {
+        "id": entity.id,
+        "username": entity.username,
+        "first_name": first_name,
+        "last_name": last_name,
+        "profile_name": title_of(entity),
+        "already_contact": bool(getattr(entity, "contact", False)),
+    }
+    if dry_run:
+        return {"dry_run": True, "would_add": info}
+    try:
+        await client(functions.contacts.AddContactRequest(
+            id=entity,
+            first_name=first_name,
+            last_name=last_name,
+            phone="",
+            add_phone_privacy_exception=False,
+        ))
+    except errors.FloodWaitError as e:
+        raise OpError(f"Telegram asks to wait {e.seconds}s before adding contacts", code=4)
+    except (errors.RPCError, ValueError) as e:
+        raise OpError(f"could not add contact: {type(e).__name__}: {e}")
+    return {"added": True, "contact": info}
+

@@ -16,6 +16,7 @@ from .config import ConfigError, Limits, Paths, validate_account
 from .ops import OpError
 from .pacing import Pacer
 from .session import Secrets, connected, login
+from . import watch as watchmod
 
 
 def eprint(*a):
@@ -38,6 +39,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="tg-desk", description="Telegram user-account CLI with built-in pacing.")
     p.add_argument("--version", action="version", version=f"tg-desk {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+
+    s = sub.add_parser("watch", parents=[common], help="stay connected and POST a webhook when a DM, reply or @mention arrives")
+    s.add_argument("--hook-url-file", help="file holding the webhook URL (default <config>/tg-hooks/<account>.url)")
+    s.add_argument("--hook-secret-file", help="file holding the bearer secret (default <config>/tg-hooks/<account>.secret)")
+    s.add_argument("--batch-seconds", type=float, default=60.0,
+                   help="collect events this long after the first one, then send one payload (default 60)")
+    s.add_argument("--dry-run", action="store_true", help="print payloads instead of POSTing (hook files not needed)")
 
     s = sub.add_parser("login", parents=[common], help="log an account in (phone, code, optional 2FA password)")
     s.add_argument("--phone", help="phone in international format (or env TG_DESK_PHONE)")
@@ -90,6 +98,15 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--text", help="exact button label")
     g.add_argument("--index", type=int, help="button position, 0-based")
+
+    s = sub.add_parser("add-contact", parents=[common],
+                       help="add a user as a contact by @username (no phone number is sent)")
+    s.add_argument("user", help="@username, t.me link or user id")
+    s.add_argument("--first", help="first name to store (default: the profile first name)")
+    s.add_argument("--last", help="last name to store (default: the profile last name)")
+    s.add_argument("--dry-run", action="store_true",
+                   help="resolve and print the display name; do not add")
+
     return p
 
 
@@ -141,6 +158,12 @@ async def run(args, paths: Paths) -> int:
             else:
                 print(f"{res['status'].replace('_', ' ')}{who} (id {res.get('id')})")
         return 0
+
+    if cmd == "watch":
+        if args.batch_seconds < 0:
+            raise ConfigError("--batch-seconds must not be negative")
+        return await watchmod.watch(paths, args.account, args.hook_url_file, args.hook_secret_file,
+                                    args.batch_seconds, args.dry_run)
 
     # Dry-run: pacing check only, no network, no credentials needed.
     if getattr(args, "dry_run", False) and cmd in ("send", "reply", "join"):
@@ -202,6 +225,14 @@ async def run(args, paths: Paths) -> int:
             res = await ops.click(client, args.chat, args.msg_id, args.text, args.index)
             if not _out(args, res):
                 print(f"clicked {res['clicked']!r}" + (f"; bot answered: {res['answer']}" if res.get("answer") else ""))
+        elif cmd == "add-contact":
+            res = await ops.add_contact(client, args.user, args.first, args.last, dry_run=args.dry_run)
+            if not _out(args, res):
+                who = res.get("contact") or res.get("would_add") or {}
+                un = f"@{who['username']}" if who.get("username") else (who.get("profile_name") or args.user)
+                name = " ".join(p for p in (who.get("first_name"), who.get("last_name")) if p)
+                label = un + (f" ({name})" if name else "")
+                print(("would add " if res.get("dry_run") else "added ") + f"{label} as a contact")
     return 0
 
 

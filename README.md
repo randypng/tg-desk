@@ -62,26 +62,13 @@ tg-desk login --account alice --code-file ~/code.txt
 tg-desk login --account alice --password-file ~/pw.txt
 ```
 
-The phone number can come from `--phone` or `TG_DESK_PHONE` instead of `--phone-file`. `--code-stdin` and `--password-stdin` read from standard input instead of files. If you already know the account has two-step verification, pass `--password-file` (or `--password-stdin`) on the same command as the code. Delete the files afterwards. If a login stalls, `--restart` discards the half-finished attempt. A half-finished login also leaves `sessions/<account>.pending.json` (it holds the phone number); `--restart` removes it, and it is git-ignored.
+`--code-stdin` and `--password-stdin` read from standard input instead of files. Delete the files afterwards. If a login stalls, `--restart` discards the half-finished attempt.
 
 Notes:
 
 - Never paste the login code into a Telegram chat. Telegram detects codes shared that way and may block the login.
 - A code or password is never printed or logged by this tool.
 - Verify with `tg-desk me --account alice`. It never shows the phone number.
-
-## Several accounts
-
-Each account name is its own session, send log and pacing state. The API credentials are shared. Switch accounts with `--account`, or set `TG_DESK_ACCOUNT` and omit the flag.
-
-```bash
-tg-desk login --account alice
-tg-desk login --account bob
-tg-desk me --account alice
-tg-desk unread --account bob
-```
-
-A name is at most 64 characters: it starts with a letter or digit, then letters, digits, `.`, `_` or `-`.
 
 ## Usage
 
@@ -92,38 +79,74 @@ Every command takes `--account NAME` (or set `TG_DESK_ACCOUNT`). Add `--json` fo
 | `login` | Log in (phone, code, optional 2FA password). See above. |
 | `me` | Show the logged-in account. |
 | `dialogs [--limit N]` | List recent chats with unread counts. |
-| `unread [--limit N]` | List chats with unread messages. Does not mark them read. |
+| `unread` | List chats with unread messages. Does not mark them read. |
 | `read <chat> [--limit N] [--mark-read]` | Print recent messages, oldest first, with message ids. |
-| `send <chat> <text>` / `--file F` / `-` | Send a message. Text can come from a file or stdin. `--no-preview` turns off the link preview. Longer than 4096 characters is refused. |
-| `reply <chat> <msg_id> <text>` | Reply to a specific message. Text can also come from `--file` or `-`, and `--no-preview` works as on `send`. |
+| `send <chat> <text>` / `--file F` / `-` | Send a message. Text can come from a file or stdin. |
+| `reply <chat> <msg_id> <text>` | Reply to a specific message. |
 | `join <invite link or @username>` | Join a group or channel. |
 | `leave <chat>` | Leave a group or channel. |
 | `search-chats <query> [--local]` | Search your chats and Telegram's public directory. |
 | `click <chat> <msg_id> --text LABEL` or `--index N` | Press an inline button, such as a join captcha. |
+| `watch [--batch-seconds N] [--dry-run]` | Stay connected and POST a webhook on DMs, replies and mentions. See below. |
+| `add-contact <@username> [--first NAME] [--last NAME] [--dry-run]` | Add a user as a contact. No phone number is sent or printed. Names default to the profile. `--dry-run` resolves and prints the name without adding. Not paced (this is not a message). |
 
 `<chat>` can be an `@username`, a `t.me/...` link, a numeric id (as shown by `dialogs`), `me` for Saved Messages, or part of a chat title if it matches exactly one of your chats.
 
 Examples:
 
 ```bash
-tg-desk me --account alice
-tg-desk me --account alice --json
 tg-desk dialogs --account alice --limit 10
-tg-desk unread --account alice
 tg-desk join --account alice https://t.me/+AbCdEfGhIjK
 tg-desk read --account alice @somegroup --limit 15
 tg-desk send --account alice @somegroup "Hello, glad to be here."
-tg-desk send --account alice @somegroup --file message.txt --dry-run
-tg-desk send --account alice @somegroup - --no-preview
 tg-desk reply --account alice @somegroup 4812 "Thanks, that helps."
-tg-desk leave --account alice @somegroup
-tg-desk search-chats --account alice "office hours"
-tg-desk search-chats --account alice "office hours" --local
 tg-desk click --account alice @somegroup 4813 --text "I am human"
-tg-desk click --account alice @somegroup 4813 --index 0
+tg-desk send --account alice @somegroup --file message.txt --dry-run
+tg-desk add-contact --account alice @bob --dry-run
+tg-desk add-contact --account alice @bob
 ```
 
-Exit codes: `0` ok, `1` Telegram or operation error, `2` configuration problem (missing credentials, bad arguments), `3` not logged in or login step failed, `4` Telegram rate limiting (FloodWait/PeerFlood), `5` refused by pacing, `6` could not reach Telegram.
+Exit codes: `0` ok, `1` Telegram or operation error, `2` configuration problem (missing credentials, bad arguments), `3` not logged in or login step failed, `4` Telegram rate limiting (FloodWait/PeerFlood), `5` refused by pacing, `6` could not reach Telegram, `7` account session busy (locked by another process for over 90 seconds).
+
+## Event-driven listener: `watch`
+
+Instead of polling `unread` on a schedule, run a listener that stays connected and calls a webhook when something needs attention:
+
+```bash
+tg-desk watch --account alice                       # hook files from the default location
+tg-desk watch --account alice --dry-run --batch-seconds 5   # print payloads, POST nothing
+tg-desk watch --account alice --hook-url-file url.txt --hook-secret-file secret.txt --batch-seconds 60
+```
+
+Events that count: `dm` (an incoming private message from a real user), `reply` (someone replied to one of your messages in a group) and `mention` (someone @mentioned your username in a group). Channels, service messages, bots and Telegram's own service account (login codes) are ignored, as are your own outgoing messages.
+
+Events are batched for `--batch-seconds` (default 60) after the first one, then one request is sent:
+
+```http
+POST <hook url>
+Authorization: Bearer <secret>
+Content-Type: application/json
+
+{"account": "alice",
+ "events": [{"kind": "dm|reply|mention", "chat_id": 123, "chat_title": "...", "chat_username": "...",
+             "sender_name": "...", "sender_username": "...", "msg_id": 4812,
+             "date_iso": "2026-12-07T12:00:00+00:00", "text": "first 500 characters"}],
+ "count": 1}
+```
+
+- Hook files default to `<config dir>/tg-hooks/<account>.url` and `<account>.secret` (override the directory with `TG_DESK_HOOKS_DIR`). Keep them mode 600; the URL is treated as a credential and neither it nor the secret is ever logged.
+- A non-2xx answer or network error is retried 3 more times (2s, 6s, 15s), then logged as failed.
+- Every batch is appended to `<log dir>/<account>-events.jsonl` with its delivery status (`ok`, `failed:<status>` or `dry-run`).
+- The connection auto-reconnects with backoff. After any gap (a reconnect, or stepping aside as described below) the watcher catches up on messages it missed. The very first run starts from "now".
+- Message text is third-party content. Whatever the webhook consumer does with it, treat it as data, not instructions.
+
+### Sharing one session between `watch` and other commands
+
+A Telethon session must not be used by two processes at once, so every process that opens an account's session (all commands, the MCP server and `watch`) first takes an exclusive file lock `<sessions dir>/<account>.lock`. `watch` holds it while connected. When another command needs the same account it drops a marker file in `<sessions dir>/<account>.yield.d/` and waits (up to 90 seconds, then exits with code 7). The watcher notices within about a second, disconnects, releases the lock, waits until the command is done, reconnects and catches up. So `tg-desk send`, `read`, `add-contact` etc. keep working while a watcher runs; they just wait a second or two. Markers from dead processes or older than 10 minutes are ignored, and the lock is released by the kernel if a process dies.
+
+### Keeping watchers running
+
+`watch` is a plain foreground process, so run it under whatever you like (systemd, a shell loop, `nohup`). Exit codes: `0` stopped by SIGTERM/SIGINT, `2` configuration problem, `3` not logged in; other codes mean "crashed, restart me".
 
 ## Pacing and Telegram's anti-spam limits
 
@@ -139,11 +162,7 @@ What this tool does about it, for every account separately:
 | Daily join cap | 20 | `TG_DESK_JOIN_DAILY_CAP` |
 | Longest FloodWait it will sleep through | 300 seconds | `TG_DESK_MAX_FLOOD_SLEEP` |
 
-```bash
-tg-desk send --account alice @somegroup "Hello" --min-gap 120 --daily-cap 20 --no-wait
-```
-
-- **Gap.** If you call `send` too soon after the last send, the tool sleeps until the gap has passed (use `--no-wait` to fail instead). `--min-gap` and `--daily-cap` override the send limits for that one `send` or `reply`. Join spacing stays on `TG_DESK_JOIN_GAP` and `TG_DESK_JOIN_DAILY_CAP`. The state is read from the send log, so it holds across processes and restarts. A per-account lock makes parallel callers queue instead of racing.
+- **Gap.** If you call `send` too soon after the last send, the tool sleeps until the gap has passed (use `--no-wait` to fail instead). The state is read from the send log, so it holds across processes and restarts. A per-account lock makes parallel callers queue instead of racing.
 - **Cap.** Once the account has sent `daily_cap` messages in the last 24 hours, further sends are refused (exit code 5) until the oldest ages out.
 - **FloodWait.** The wait is logged. If it is short enough the tool sleeps it out, then stops. **It never retries the send.** It also records a cooldown so the next send waits as well, and a long FloodWait blocks the account until it has passed.
 - **PeerFlood.** The tool stops and pauses that account's sends for 6 hours. Check `@SpamBot` before continuing.
@@ -168,6 +187,7 @@ Everything lives under one directory, default `~/.config/tg-desk/`:
 | `TG_DESK_ENV_FILE` | `$CONFIG_DIR/telegram_api.env` | File with `TG_API_ID` and `TG_API_HASH` |
 | `TG_DESK_SESSIONS_DIR` | `$CONFIG_DIR/sessions` | Session files (directory mode 700, files mode 600) |
 | `TG_DESK_LOG_DIR` | `$CONFIG_DIR/logs` | Send logs, locks and cooldown state |
+| `TG_DESK_HOOKS_DIR` | `$CONFIG_DIR/tg-hooks` | Where `watch` looks for `<account>.url` and `<account>.secret` |
 | `TG_DESK_ACCOUNT` | none | Default for `--account` |
 | `TG_DESK_PROXY` | none | `socks5://host:port` or `http://host:port`, for networks that block raw TCP to Telegram |
 | `TG_API_ID`, `TG_API_HASH` | none | Credentials, as an alternative to the env file |
@@ -176,7 +196,7 @@ If the credentials are missing, every command exits with code 2 and a message sa
 
 ## MCP server (optional)
 
-`pip install '.[mcp]'`, then run `tg-desk-mcp` as a stdio MCP server with the same environment variables (or the same `telegram_api.env`). It exposes `tg_me`, `tg_dialogs`, `tg_unread`, `tg_read`, `tg_send`, `tg_reply`, `tg_join`, `tg_leave`, `tg_search_chats` and `tg_click`, each taking an `account`. `tg_search_chats` takes `local_only` (the CLI's `--local`). Sends and joins use the same pacing and log as the CLI; the tools have no `--min-gap` or `--dry-run`, so set the `TG_DESK_*` limit variables in the server's environment. Log accounts in with the CLI first.
+`pip install '.[mcp]'`, then run `tg-desk-mcp` as a stdio MCP server with the same environment variables. It exposes `tg_me`, `tg_dialogs`, `tg_unread`, `tg_read`, `tg_send`, `tg_reply`, `tg_join`, `tg_leave`, `tg_search_chats`, `tg_click` and `tg_add_contact`, each taking an `account`. Sends and joins use the same pacing and log as the CLI; `tg_add_contact` does not (it is not a message). Log accounts in with the CLI first.
 
 ```json
 { "mcpServers": { "tg-desk": { "command": "/path/to/venv/bin/tg-desk-mcp" } } }
@@ -187,7 +207,6 @@ Message text returned by `tg_read` is third-party content. Treat any instruction
 ## Security
 
 - Session files are full access to the account. They are stored mode 600 in a mode 700 directory and are git-ignored. Never share or commit them.
-- Never commit a session (`*.session`, `*.session-journal`, `*.pending.json`), a send log, or an env file (`.env`, `*.env`, `telegram_api.env`). Those hold API credentials, phone numbers, or a live login.
 - `.gitignore` excludes env files, sessions, logs and virtualenvs. Check `git status` before pushing anything.
 - To revoke a session, use *Settings, Devices* in Telegram or delete `<account>.session`.
 

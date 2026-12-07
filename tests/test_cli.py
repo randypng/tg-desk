@@ -20,13 +20,13 @@ def test_help_lists_every_command(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--help"])
     out = capsys.readouterr().out
-    for c in ["login", "dialogs", "unread", "read", "send", "reply", "join", "leave", "search-chats", "me"]:
+    for c in ["login", "dialogs", "unread", "read", "send", "reply", "join", "leave", "search-chats", "me", "watch", "add-contact"]:
         assert c in out
 
 
 @pytest.mark.parametrize("cmd", [
     ["me"], ["dialogs"], ["unread"], ["read", "@x"], ["send", "@x", "hi"], ["reply", "@x", "1", "hi"],
-    ["join", "@x"], ["leave", "@x"], ["search-chats", "q"], ["login"],
+    ["join", "@x"], ["leave", "@x"], ["search-chats", "q"], ["login"], ["add-contact", "@x"],
 ])
 def test_every_command_accepts_account_and_errors_cleanly_without_env_file(env, capsys, cmd):
     rc = cli.main([cmd[0], "--account", "alice", *cmd[1:]])
@@ -108,3 +108,13 @@ def test_proxy_parsing(monkeypatch):
     monkeypatch.setenv("TG_DESK_PROXY", "nonsense")
     with pytest.raises(ConfigError):
         proxy_from_env()
+
+
+def test_add_contact_parses_flags_and_dry_run_still_needs_credentials(env, capsys):
+    # --dry-run for add-contact still talks to Telegram (it only skips the add), so credentials are required.
+    rc = cli.main(["add-contact", "--account", "alice", "@bobexample", "--first", "Sam", "--last", "G", "--dry-run"])
+    err = capsys.readouterr().err
+    assert rc == 2 and "credentials not found" in err
+    with pytest.raises(SystemExit):
+        cli.main(["add-contact", "--help"])
+    assert "--dry-run" in capsys.readouterr().out

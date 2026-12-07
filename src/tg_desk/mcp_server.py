@@ -108,6 +108,15 @@ async def tg_click(account: str, chat: str, msg_id: int, text: str = "", index: 
         return await ops.click(c, chat, msg_id, text or None, None if text else index)
 
 
+@mcp.tool()
+async def tg_add_contact(account: str, user: str, first: str = "", last: str = "") -> dict:
+    """Add a user as a contact by @username (or user id). No phone number is sent or returned.
+    first/last default to the profile names. Not paced: this is not a message."""
+    validate_account(account)
+    async with connected(Paths.from_env(), account) as c:
+        return await ops.add_contact(c, user, first or None, last or None)
+
+
 def main() -> None:
     mcp.run()
 

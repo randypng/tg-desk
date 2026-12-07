@@ -1,8 +1,9 @@
 import asyncio
+import json
 import csv
 
 import pytest
-from telethon import errors
+from telethon import errors, functions
 
 from tg_desk import ops
 from tg_desk.config import Limits
@@ -92,3 +93,72 @@ def test_mcp_server_imports_and_registers_tools():
     from tg_desk import mcp_server
     names = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
     assert {"tg_send", "tg_read", "tg_join", "tg_me"} <= names
+
+
+# -- add-contact ----------------------------------------------------------------
+from telethon.tl.types import User, Chat
+
+
+def _user(**kw):
+    d = dict(id=5, is_self=False, bot=False, access_hash=1,
+             first_name="Bob", last_name="Example", username="bobexample")
+    d.update(kw)
+    return User(**d)
+
+
+class _FakeClient:
+    def __init__(self, entity, me=None):
+        self.entity = entity
+        self.me = me or User(id=1, is_self=True, access_hash=2, first_name="Alice",
+                             username="aliceexample")
+        self.calls = []
+
+    async def get_entity(self, ref):
+        return self.entity
+
+    async def get_me(self):
+        return self.me
+
+    async def __call__(self, req):
+        self.calls.append(req)
+        return object()
+
+
+def test_add_contact_uses_profile_names_empty_phone_and_hides_phone():
+    client = _FakeClient(_user(phone="+15555550100", contact=False))
+    res = asyncio.run(ops.add_contact(client, "@bobexample"))
+    assert res["added"] is True
+    assert res["contact"]["first_name"] == "Bob"
+    assert res["contact"]["last_name"] == "Example"
+    assert res["contact"]["username"] == "bobexample"
+    assert res["contact"]["already_contact"] is False
+    assert "phone" not in res and "phone" not in res["contact"]
+    assert "+1555" not in json.dumps(res)
+    assert len(client.calls) == 1
+    req = client.calls[0]
+    assert isinstance(req, functions.contacts.AddContactRequest)
+    assert req.phone == ""
+    assert req.add_phone_privacy_exception is False
+    assert req.first_name == "Bob" and req.last_name == "Example"
+    assert req.id.id == 5
+
+
+def test_add_contact_overrides_and_dry_run_does_not_call_api():
+    client = _FakeClient(_user())
+    res = asyncio.run(ops.add_contact(client, "@bobexample", first="Sam", last="G", dry_run=True))
+    assert res["dry_run"] is True
+    assert res["would_add"]["first_name"] == "Sam"
+    assert res["would_add"]["last_name"] == "G"
+    assert res["would_add"]["profile_name"] == "Bob Example"
+    assert client.calls == []
+
+
+def test_add_contact_rejects_bot_group_and_self():
+    with pytest.raises(ops.OpError, match="bot"):
+        asyncio.run(ops.add_contact(_FakeClient(_user(bot=True)), "@SomeBot"))
+    with pytest.raises(ops.OpError, match="not a user"):
+        asyncio.run(ops.add_contact(_FakeClient(Chat(id=9, title="Group", photo=None, participants_count=2,
+                                                    date=None, version=1)), "@group"))
+    self_u = _user(id=1, is_self=True, username="aliceexample")
+    with pytest.raises(ops.OpError, match="own contacts"):
+        asyncio.run(ops.add_contact(_FakeClient(self_u, me=self_u), "@aliceexample"))

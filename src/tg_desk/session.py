@@ -14,14 +14,17 @@ from telethon import TelegramClient, errors
 from .config import (
     ConfigError, Paths, ensure_private_dir, harden_file, load_api_credentials, proxy_from_env, session_path,
 )
+from .lock import account_lock
 from .ops import OpError
 
 
-def make_client(paths: Paths, account: str) -> TelegramClient:
+def make_client(paths: Paths, account: str, receive_updates: bool = False) -> TelegramClient:
     api_id, api_hash = load_api_credentials(paths)  # raises ConfigError when missing
     sp = session_path(paths, account)
-    # receive_updates=False: we only make explicit requests, which is lighter and calmer for Telegram.
-    return TelegramClient(str(sp), api_id, api_hash, receive_updates=False, proxy=proxy_from_env())
+    # receive_updates=False: one-shot commands only make explicit requests, which is lighter and calmer
+    # for Telegram. The watcher turns updates on and catches up on what it missed while disconnected.
+    return TelegramClient(str(sp), api_id, api_hash, receive_updates=receive_updates,
+                          catch_up=receive_updates, proxy=proxy_from_env())
 
 
 def _harden_session(paths: Paths, account: str) -> None:
@@ -34,19 +37,20 @@ def _harden_session(paths: Paths, account: str) -> None:
 @asynccontextmanager
 async def connected(paths: Paths, account: str):
     """Yield an authorised client, or raise ConfigError/OpError with a clean message."""
-    client = make_client(paths, account)
-    await client.connect()
-    try:
-        _harden_session(paths, account)
-        if not await client.is_user_authorized():
-            raise OpError(
-                f"account {account!r} is not logged in. Run: tg-desk login --account {account}",
-                code=3,
-            )
-        yield client
-    finally:
-        await client.disconnect()
-        _harden_session(paths, account)
+    async with account_lock(paths, account):
+        client = make_client(paths, account)
+        await client.connect()
+        try:
+            _harden_session(paths, account)
+            if not await client.is_user_authorized():
+                raise OpError(
+                    f"account {account!r} is not logged in. Run: tg-desk login --account {account}",
+                    code=3,
+                )
+            yield client
+        finally:
+            await client.disconnect()
+            _harden_session(paths, account)
 
 
 # -- login ----------------------------------------------------------------------------
@@ -94,6 +98,11 @@ def _pending_path(paths: Paths, account: str) -> Path:
 
 
 async def login(paths: Paths, account: str, phone: Optional[str], secrets: Secrets, log=print, restart: bool = False) -> dict:
+    async with account_lock(paths, account):
+        return await _login(paths, account, phone, secrets, log, restart)
+
+
+async def _login(paths: Paths, account: str, phone: Optional[str], secrets: Secrets, log=print, restart: bool = False) -> dict:
     """Log in in one or two steps.
 
     Interactive terminal: prompts for the code (hidden) and, if needed, the 2FA password (hidden).

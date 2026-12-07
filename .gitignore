@@ -7,6 +7,11 @@
 sessions/
 telegram-sessions/
 logs/
+*-watch.log
+*-watch.pid
+*.yield.d/
+*-events.jsonl
+tg-hooks/
 *-sends.csv
 *-cooldown.json
 *.lock
